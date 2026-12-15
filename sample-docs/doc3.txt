@@ -1,0 +1,2 @@
+Web Crawler and URL Frontier
+A polite web crawler respects robots txt rules, enforces crawl delays, and uses a BFS queue called a URL frontier to discover pages.

@@ -1,0 +1,3 @@
+Okapi BM25 Ranking Algorithm
+Okapi BM25 ranks search results using inverse document frequency, term frequency saturation, and document length normalization.
+Title matches receive extra weight over body text.

@@ -1,0 +1,2 @@
+Binary Search and Two Pointers
+Two pointer algorithms intersect two sorted posting lists in linear time proportional to the sum of their lengths.

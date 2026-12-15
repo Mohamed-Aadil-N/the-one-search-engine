@@ -1,0 +1,2 @@
+Trie Prefix Autocomplete
+A trie data structure stores vocabulary words character by character to power fast prefix autocomplete suggestions in search engines.
