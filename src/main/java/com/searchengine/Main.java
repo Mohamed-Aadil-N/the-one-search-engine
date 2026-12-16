@@ -2,6 +2,10 @@ package com.searchengine;
 
 import com.searchengine.index.InvertedIndex;
 import com.searchengine.model.Document;
+import com.searchengine.query.QueryEngine;
+import com.searchengine.query.SearchResult;
+
+
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -30,6 +34,12 @@ public class Main {
         for (int id : index.searchAnd("index bm25")) {
             Document doc = index.getDocument(id);
             System.out.println("Matched doc -> " + doc.getTitle() + " (length=" + doc.getLength() + ")");
+        }
+        QueryEngine queryEngine = new QueryEngine(index);
+        System.out.println("\n--- Ranked OR Search ('index trie') ---");
+        List<SearchResult> rankedOr = queryEngine.searchOr("index trie");
+        for (int i = 0; i < rankedOr.size(); i++) {
+            System.out.println((i + 1) + ". " + rankedOr.get(i));
         }
     }
 }
