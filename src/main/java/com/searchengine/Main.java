@@ -1,7 +1,35 @@
 package com.searchengine;
 
+import com.searchengine.index.InvertedIndex;
+import com.searchengine.model.Document;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
 public class Main {
-    public static void main(String[] args) {
-        System.out.println("Search engine workspace ready.");
+    public static void main(String[] args) throws IOException {
+        InvertedIndex index = new InvertedIndex();
+
+        Path docsDir = Paths.get("sample-docs");
+        List<Path> files = Files.list(docsDir)
+                .filter(p -> p.toString().endsWith(".txt"))
+                .sorted()
+                .toList();
+
+        int docId = 1;
+        for (Path file : files) {
+            String content = Files.readString(file);
+            String title = file.getFileName().toString();
+            index.addDocument(docId++, title, file.toString(), content);
+        }
+
+        System.out.println("Indexed " + (docId - 1) + " documents.");
+        System.out.println("Postings for 'index': " + index.getPostings("index"));
+        System.out.println("OR search ('index trie'): " + index.searchOr("index trie"));
+        System.out.println("AND search ('index bm25'): " + index.searchAnd("index bm25"));
+
+        for (int id : index.searchAnd("index bm25")) {
+            Document doc = index.getDocument(id);
+            System.out.println("Matched doc -> " + doc.getTitle() + " (length=" + doc.getLength() + ")");
+        }
     }
 }
