@@ -1,5 +1,7 @@
 package com.searchengine;
 
+import com.searchengine.crawler.PageCrawler;
+import com.searchengine.crawler.UrlFrontier;
 import com.searchengine.index.InvertedIndex;
 import com.searchengine.model.Document;
 import com.searchengine.query.QueryEngine;
@@ -40,6 +42,16 @@ public class Main {
         List<SearchResult> rankedOr = queryEngine.searchOr("index trie");
         for (int i = 0; i < rankedOr.size(); i++) {
             System.out.println((i + 1) + ". " + rankedOr.get(i));
+        }
+
+        UrlFrontier frontier = new UrlFrontier();
+        PageCrawler crawler = new PageCrawler(frontier, index, 5, "https://example.com");
+        int crawledPages = crawler.crawl("https://example.com");
+
+        System.out.println("\nCrawled pages added: " + crawledPages + " (seen URLs: " + frontier.getSeenCount() + ")");
+        List<SearchResult> webResults = queryEngine.searchOr("example domain");
+        for (int i = 0; i < webResults.size(); i++) {
+            System.out.println((i + 1) + ". " + webResults.get(i));
         }
     }
 }
