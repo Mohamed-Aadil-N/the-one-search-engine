@@ -54,4 +54,7 @@ public class InvertedIndex{
         }
         return results;
     }
+    public int getDocumentCount() {
+    return documents.size();
+    }
 }

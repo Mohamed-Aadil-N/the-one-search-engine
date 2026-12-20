@@ -1,5 +1,6 @@
 package com.searchengine;
 
+import com.searchengine.api.SearchServer;
 import com.searchengine.crawler.PageCrawler;
 import com.searchengine.crawler.UrlFrontier;
 import com.searchengine.index.InvertedIndex;
@@ -53,5 +54,8 @@ public class Main {
         for (int i = 0; i < webResults.size(); i++) {
             System.out.println((i + 1) + ". " + webResults.get(i));
         }
+        SearchServer server = new SearchServer(8080, index, queryEngine);
+        server.start();
+
     }
 }
