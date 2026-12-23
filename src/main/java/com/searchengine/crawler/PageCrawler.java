@@ -31,17 +31,20 @@ public class PageCrawler {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
-
-    public int crawl(String seedUrl) {
-        frontier.addUrl(seedUrl);
+        public int crawl(String seedUrl) {
+        String normalizedSeed = UrlNormalizer.normalize(seedUrl);
+        if (normalizedSeed == null) {
+            return 0;
+        }
+        frontier.addUrl(normalizedSeed);
         int crawledCount = 0;
 
         while (!frontier.isEmpty() && crawledCount < maxPages) {
-            String url = frontier.nextUrl();
-            if (url == null) {
-                break;
+            String url = UrlNormalizer.normalize(frontier.nextUrl());
+            if (url == null || !isAllowedUrl(url)) {
+                continue;
             }
-            if (!isAllowedUrl(url)) {
+            if (index.containsSource(url)) {
                 continue;
             }
 
@@ -52,34 +55,33 @@ public class PageCrawler {
 
             List<String> links = extractLinks(url, html);
             for (String link : links) {
-                if (isAllowedUrl(link)) {
-                    frontier.addUrl(link);
+                String normLink = UrlNormalizer.normalize(link);
+                if (normLink != null && isAllowedUrl(normLink) && !index.containsSource(normLink)) {
+                    frontier.addUrl(normLink);
                 }
             }
 
             String title = extractTitle(html, url);
             String plainText = stripHtmlToText(html);
-            if (!plainText.isBlank()) {
-                int docId = nextAvailableDocId();
-                index.addDocument(docId, title, url, plainText);
+            if (!plainText.isBlank() && index.addDocumentIfAbsent(title, url, plainText)) {
                 crawledCount++;
             }
         }
 
         return crawledCount;
     }
-
-    private boolean isAllowedUrl(String url) {
-        if (url == null) {
+        private boolean isAllowedUrl(String url) {
+        String normalizedUrl = UrlNormalizer.normalize(url);
+        if (normalizedUrl == null) {
             return false;
         }
-        String lower = url.toLowerCase();
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            return false;
+        if (allowedPrefix == null || allowedPrefix.isBlank()) {
+            return true;
         }
-        return allowedPrefix == null || allowedPrefix.isBlank() || url.startsWith(allowedPrefix);
+        String normalizedPrefix = UrlNormalizer.normalize(allowedPrefix);
+        String effectivePrefix = normalizedPrefix != null ? normalizedPrefix : allowedPrefix;
+        return normalizedUrl.startsWith(effectivePrefix);
     }
-
     private String fetchHtml(String url) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
@@ -100,7 +102,6 @@ public class PageCrawler {
             return null;
         }
     }
-
     private List<String> extractLinks(String baseUrl, String html) {
         List<String> resolvedLinks = new ArrayList<>();
         Matcher matcher = HREF_PATTERN.matcher(html);
@@ -120,7 +121,6 @@ public class PageCrawler {
         }
         return resolvedLinks;
     }
-
     private String extractTitle(String html, String fallbackUrl) {
         Matcher matcher = Pattern.compile("(?is)<title[^>]*>(.*?)</title>").matcher(html);
         if (matcher.find()) {
@@ -131,20 +131,11 @@ public class PageCrawler {
         }
         return fallbackUrl;
     }
-
     private String stripHtmlToText(String html) {
         String withoutScripts = html.replaceAll("(?is)<script[^>]*>.*?</script>", " ");
         String withoutStyles = withoutScripts.replaceAll("(?is)<style[^>]*>.*?</style>", " ");
         String withoutTags = withoutStyles.replaceAll("<[^>]+>", " ");
         return withoutTags.replaceAll("\\s+", " ").trim();
-    }
-
-    private int nextAvailableDocId() {
-        int id = 1;
-        while (index.getDocument(id) != null) {
-            id++;
-        }
-        return id;
     }
 }
 

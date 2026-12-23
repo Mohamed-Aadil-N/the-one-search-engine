@@ -2,6 +2,7 @@ package com.searchengine.api;
 
 import com.searchengine.crawler.PageCrawler;
 import com.searchengine.crawler.UrlFrontier;
+import com.searchengine.crawler.UrlNormalizer;
 import com.searchengine.index.InvertedIndex;
 import com.searchengine.model.Document;
 import com.searchengine.query.QueryEngine;
@@ -105,41 +106,56 @@ public class SearchServer {
         }
 
         Map<String, String> params = parseQuery(exchange.getRequestURI().getRawQuery());
-        String url = params.getOrDefault("url", "").trim();
-        String prefix = params.getOrDefault("prefix", url).trim();
-        int maxPages = 5;
+        String rawUrl = params.getOrDefault("url", "").trim();
+        String rawPrefix = params.getOrDefault("prefix", rawUrl).trim();
 
-        if (params.containsKey("maxPages")) {
-            try {
-                maxPages = Math.max(1, Math.min(25, Integer.parseInt(params.get("maxPages"))));
-            } catch (NumberFormatException ignored) {
-                // Keep default maxPages = 5
-            }
-        }
-
-        if (url.isEmpty() || (!url.startsWith("http://") && !url.startsWith("https://"))) {
+        String normalizedUrl = UrlNormalizer.normalize(rawUrl);
+        if (normalizedUrl == null) {
             sendJson(exchange, 400, "{\"error\":\"Provide a valid http/https 'url' query parameter\"}");
             return;
+        }
+
+        String normalizedPrefix = rawPrefix.isEmpty()
+                ? normalizedUrl
+                : UrlNormalizer.normalize(rawPrefix);
+        if (normalizedPrefix == null) {
+            sendJson(exchange, 400, "{\"error\":\"Provide a valid http/https 'prefix' query parameter\"}");
+            return;
+        }
+
+        int maxPages = 5;
+        if (params.containsKey("maxPages")) {
+            try {
+                maxPages = Integer.parseInt(params.get("maxPages").trim());
+                if (maxPages < 1 || maxPages > 25) {
+                    sendJson(exchange, 400, "{\"error\":\"maxPages must be between 1 and 25\"}");
+                    return;
+                }
+            } catch (NumberFormatException e) {
+                sendJson(exchange, 400, "{\"error\":\"maxPages must be an integer between 1 and 25\"}");
+                return;
+            }
         }
 
         int added;
         int seenCount;
         synchronized (index) {
             UrlFrontier frontier = new UrlFrontier();
-            PageCrawler crawler = new PageCrawler(frontier, index, maxPages, prefix);
-            added = crawler.crawl(url);
+            PageCrawler crawler = new PageCrawler(frontier, index, maxPages, normalizedPrefix);
+            added = crawler.crawl(normalizedUrl);
             seenCount = frontier.getSeenCount();
         }
 
         String json = "{"
-                + "\"seedUrl\":\"" + escapeJson(url) + "\","
-                + "\"prefix\":\"" + escapeJson(prefix) + "\","
+                + "\"seedUrl\":\"" + escapeJson(normalizedUrl) + "\","
+                + "\"prefix\":\"" + escapeJson(normalizedPrefix) + "\","
                 + "\"maxPages\":" + maxPages + ","
                 + "\"pagesAdded\":" + added + ","
                 + "\"seenUrls\":" + seenCount + ","
                 + "\"totalDocuments\":" + index.getDocumentCount()
                 + "}";
         sendJson(exchange, 200, json);
+
     }
 
     private Map<String, String> parseQuery(String rawQuery) {
