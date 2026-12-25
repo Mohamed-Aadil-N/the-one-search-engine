@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>The One — Search</title>
+  <style>
+    :root {
+      --bg: #0b0c0f;
+      --surface: rgba(20, 22, 27, 0.72);
+      --surface-strong: rgba(26, 29, 36, 0.92);
+      --border: rgba(255, 255, 255, 0.1);
+      --border-focus: rgba(240, 196, 125, 0.55);
+      --text: #f3f4f6;
+      --muted: #9aa1ad;
+      --accent: #f0c47d;
+      --accent-ink: #14120e;
+      --ok: #5dd39e;
+      --err: #f27b7b;
+      --radius: 18px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    #motion-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.85;
+    }
+
+    .vignette {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 50% 18%, rgba(240, 196, 125, 0.08), transparent 52%),
+        radial-gradient(circle at 50% 100%, rgba(0, 0, 0, 0.65), transparent 65%);
+    }
+
+    .app {
+      position: relative;
+      z-index: 2;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 48px 20px 88px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+    }
+
+    .brand span {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--muted);
+      backdrop-filter: blur(12px);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.25s var(--ease);
+    }
+    .status.online .dot { background: var(--ok); box-shadow: 0 0 10px rgba(93, 211, 158, 0.65); }
+    .status.offline .dot { background: var(--err); }
+
+    .hero-copy {
+      margin: 18px 0 2px;
+    }
+
+    .hero-copy p {
+      margin: 0;
+      font-size: clamp(1.45rem, 3.2vw, 2.15rem);
+      line-height: 1.18;
+      letter-spacing: -0.03em;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .hero-copy p em {
+      font-style: normal;
+      color: var(--accent);
+    }
+
+    .search-shell {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 8px 8px 18px;
+      border-radius: var(--radius);
+      background: var(--surface-strong);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(18px);
+      transition: border-color 0.25s var(--ease), transform 0.25s var(--ease), box-shadow 0.25s var(--ease);
+    }
+
+    .search-shell:focus-within {
+      border-color: var(--border-focus);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45), 0 0 0 4px rgba(240, 196, 125, 0.08);
+      transform: translateY(-1px);
+    }
+
+    .search-shell input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--text);
+      font-size: 1rem;
+      padding: 8px 4px;
+    }
+
+    .search-shell input::placeholder {
+      color: var(--muted);
+    }
+
+    .mode-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+    }
+
+    .mode-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 7px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.2s var(--ease), color 0.2s var(--ease);
+    }
+
+    .mode-btn.active {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+    }
+
+    .go-btn {
+      border: 0;
+      border-radius: 12px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+      font-size: 0.9rem;
+      padding: 11px 18px;
+      cursor: pointer;
+      transition: transform 0.2s var(--ease), filter 0.2s var(--ease);
+      will-change: transform;
+    }
+
+    .go-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
+    .go-btn:active { transform: translateY(0) scale(0.98); }
+    .go-btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      min-height: 22px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .banner {
+      padding: 12px 16px;
+      border-radius: 14px;
+      background: rgba(240, 196, 125, 0.09);
+      border: 1px solid rgba(240, 196, 125, 0.28);
+      color: var(--text);
+      font-size: 0.9rem;
+      display: none;
+    }
+    .banner.show { display: block; }
+    .banner.error {
+      background: rgba(242, 123, 123, 0.1);
+      border-color: rgba(242, 123, 123, 0.35);
+    }
+
+    .results {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card {
+      padding: 18px 20px;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      transition: transform 0.26s var(--ease), border-color 0.26s var(--ease), background 0.26s var(--ease);
+      will-change: transform;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(255, 255, 255, 0.22);
+      background: var(--surface-strong);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .rank {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--accent);
+      margin-right: 8px;
+    }
+
+    .card-title {
+      font-size: 1.02rem;
+      font-weight: 600;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .card-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+    .score {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .source {
+      margin-top: 6px;
+      font-size: 0.82rem;
+      color: var(--muted);
+      word-break: break-all;
+    }
+
+    .archived-box {
+      margin-top: 6px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px dashed rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--muted);
+      font-size: 0.86rem;
+    }
+
+    .archived-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-top: 8px;
+      color: var(--text);
+    }
+
+    .restore-btn {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+
+    @media (max-width: 620px) {
+      .search-shell { flex-wrap: wrap; padding: 10px; }
+      .search-shell input { width: 100%; }
+      .go-btn { flex: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #motion-canvas { display: none; }
+      .card, .search-shell, .go-btn { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="motion-canvas" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <main class="app">
+    <header>
+      <div class="brand">
+        <h1>The One</h1>
+        <span>vertical search</span>
+      </div>
+      <div id="status" class="status">
+        <span class="dot"></span>
+        <span id="status-text">Checking…</span>
+      </div>
+    </header>
+
+    <section class="hero-copy">
+      <p>Search indexed docs, or paste a URL to <em>crawl &amp; rank</em>.</p>
+    </section>
+
+    <form id="search-form" class="search-shell" autocomplete="off">
+      <input
+        id="query-input"
+        type="text"
+        placeholder="Search terms (e.g. index trie) or paste https://..."
+        aria-label="Search query or URL"
+      />
+      <div class="mode-group" role="group" aria-label="Search mode">
+        <button type="button" class="mode-btn active" data-mode="or">OR</button>
+        <button type="button" class="mode-btn" data-mode="and">AND</button>
+      </div>
+      <button id="go-btn" class="go-btn" type="submit">Go</button>
+    </form>
+
+    <div class="meta-row">
+      <span id="meta-left">Ready</span>
+      <span id="meta-right"></span>
+    </div>
+
+    <div id="banner" class="banner" role="status"></div>
+    <section id="results" class="results" aria-live="polite"></section>
+    <section id="archived"></section>
+  </main>
+
+  <script>
+    const API_BASE = "http://localhost:8080";
+    let mode = "or";
+    let lastQuery = "";
+
+    const statusEl = document.getElementById("status");
+    const statusTextEl = document.getElementById("status-text");
+    const formEl = document.getElementById("search-form");
+    const inputEl = document.getElementById("query-input");
+    const goBtn = document.getElementById("go-btn");
+    const metaLeft = document.getElementById("meta-left");
+    const metaRight = document.getElementById("meta-right");
+    const bannerEl = document.getElementById("banner");
+    const resultsEl = document.getElementById("results");
+    const archivedEl = document.getElementById("archived");
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        mode = btn.dataset.mode;
+        document.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        if (lastQuery) runSearch(lastQuery);
+      });
+    });
+
+    function isHttpUrl(value) {
+      try {
+        const u = new URL(value);
+        return u.protocol === "http:" || u.protocol === "https:";
+      } catch {
+        return false;
+      }
+    }
+
+    function showBanner(msg, isError = false) {
+      bannerEl.textContent = msg;
+      bannerEl.className = "banner show" + (isError ? " error" : "");
+    }
+
+    function clearBanner() {
+      bannerEl.className = "banner";
+      bannerEl.textContent = "";
+    }
+
+    async function refreshHealth() {
+      try {
+        const res = await fetch(`${API_BASE}/health`);
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        statusEl.className = "status online";
+        statusTextEl.textContent = `Online · ${data.documents ?? 0} docs`;
+      } catch {
+        statusEl.className = "status offline";
+        statusTextEl.textContent = "Offline";
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderResults(data, elapsedMs) {
+      const list = Array.isArray(data.results) ? data.results : [];
+      metaLeft.textContent = `${list.length} ranked result(s) for "${data.query}" (${String(data.mode || mode).toUpperCase()})`;
+      metaRight.textContent = `${elapsedMs.toFixed(1)} ms`;
+
+      if (!list.length) {
+        resultsEl.innerHTML = `<div class="card">No matching documents found.</div>`;
+      } else {
+        resultsEl.innerHTML = list.map((item, idx) => {
+          const href = isHttpUrl(item.sourcePath) ? item.sourcePath : null;
+          const titleHtml = href
+            ? `<a class="card-title" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title || item.sourcePath)}</a>`
+            : `<span class="card-title">${escapeHtml(item.title || item.sourcePath)}</span>`;
+          const score = typeof item.score === "number" ? item.score.toFixed(4) : item.score;
+          return `
+            <article class="card">
+              <div class="card-top">
+                <div><span class="rank">#${idx + 1}</span>${titleHtml}</div>
+                <span class="score">${escapeHtml(score)}</span>
+              </div>
+              <div class="source">${escapeHtml(item.sourcePath)}</div>
+            </article>
+          `;
+        }).join("");
+      }
+
+      const archived = Array.isArray(data.archived) ? data.archived : [];
+      if (archived.length > 0) {
+        archivedEl.innerHTML = `
+          <div class="archived-box">
+            <div>${archived.length} archived match(es) in snapshot manifest (evicted from RAM)</div>
+            ${archived.map((a) => `
+              <div class="archived-item">
+                <span>${escapeHtml(a.sourcePath)}</span>
+                <button class="restore-btn" data-url="${escapeHtml(a.sourcePath)}">Re-index</button>
+              </div>
+            `).join("")}
+          </div>
+        `;
+        archivedEl.querySelectorAll(".restore-btn").forEach((btn) => {
+          btn.addEventListener("click", () => runCrawl(btn.dataset.url));
+        });
+      } else {
+        archivedEl.innerHTML = "";
+      }
+    }
+
+    async function runSearch(q) {
+      lastQuery = q;
+      clearBanner();
+      const t0 = performance.now();
+      const res = await fetch(`${API_BASE}/search?q=${encodeURIComponent(q)}&mode=${encodeURIComponent(mode)}`);
+      const data = await res.json();
+      const elapsed = performance.now() - t0;
+      if (!res.ok) {
+        showBanner(data.error || "Search failed", true);
+        return;
+      }
+      renderResults(data, elapsed);
+    }
+
+    async function runCrawl(url) {
+      clearBanner();
+      showBanner(`Crawling ${url} (maxPages=5)…`);
+      const res = await fetch(`${API_BASE}/crawl?url=${encodeURIComponent(url)}&maxPages=5`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        showBanner(data.error || "Crawl failed", true);
+        return;
+      }
+      await refreshHealth();
+      showBanner(
+        `Crawled ${data.seedUrl}: +${data.pagesAdded} added, ${data.seenUrls} seen, ${data.totalDocuments} total docs.`
+      );
+      const terms = new URL(url).hostname.split(".").slice(0, -1).join(" ") || "example";
+      await runSearch(lastQuery || terms);
+    }
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const raw = inputEl.value.trim();
+      if (!raw) return;
+      goBtn.disabled = true;
+      try {
+        if (isHttpUrl(raw)) {
+          await runCrawl(raw);
+        } else {
+          await runSearch(raw);
+        }
+      } catch {
+        showBanner("Could not reach http://localhost:8080. Is Main running?", true);
+      } finally {
+        goBtn.disabled = false;
+      }
+    });
+
+    // Smooth 60fps reactive orbital mesh (GPU-friendly 2D canvas with lerp)
+    const canvas = document.getElementById("motion-canvas");
+    const ctx = canvas.getContext("2d");
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let pointerX = 0, pointerY = 0, targetX = 0, targetY = 0;
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    window.addEventListener("resize", resizeCanvas, { passive: true });
+    window.addEventListener("pointermove", (e) => {
+      targetX = (e.clientX / window.innerWidth - 0.5) * 2;
+      targetY = (e.clientY / window.innerHeight - 0.5) * 2;
+    }, { passive: true });
+
+    resizeCanvas();
+    let t = 0;
+    function frame() {
+      if (prefersReduced) return;
+      t += 0.006;
+      pointerX += (targetX - pointerX) * 0.05;
+      pointerY += (targetY - pointerY) * 0.05;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      const cx = w * 0.5 + pointerX * 36;
+      const cy = h * 0.34 + pointerY * 26;
+      const baseR = Math.min(w, h) * 0.24;
+
+      // Subtle orbiting wireframe rings
+      for (let ring = 0; ring < 3; ring++) {
+        const radius = baseR * (0.68 + ring * 0.26);
+        const tilt = 0.45 + ring * 0.32 + t * (ring % 2 === 0 ? 0.35 : -0.25);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt);
+        ctx.beginPath();
+        const steps = 48;
+        for (let i = 0; i <= steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          const x = Math.cos(a) * radius;
+          const y = Math.sin(a) * radius * 0.42;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = ring === 1
+          ? "rgba(240, 196, 125, 0.16)"
+          : "rgba(255, 255, 255, 0.07)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Orbiting node
+        const nodeAngle = t * (1.2 - ring * 0.25) + ring * 2.1;
+        const nx = Math.cos(nodeAngle) * radius;
+        const ny = Math.sin(nodeAngle) * radius * 0.42;
+        ctx.beginPath();
+        ctx.arc(nx, ny, ring === 1 ? 3.5 : 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = ring === 1 ? "rgba(240, 196, 125, 0.75)" : "rgba(255, 255, 255, 0.35)";
+        ctx.fill();
+        ctx.restore();
+      }
+
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    refreshHealth();
+  </script>
+</body>
+</html>
