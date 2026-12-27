@@ -10,6 +10,7 @@ import com.searchengine.model.Document;
 import com.searchengine.query.QueryEngine;
 import com.searchengine.query.SearchResult;
 import com.searchengine.storage.LocalSnapshotStorage;
+import com.searchengine.storage.R2SnapshotStorage;
 import com.searchengine.storage.StorageService;
 
 import java.io.IOException;
@@ -23,8 +24,17 @@ public class Main {
     public static void main(String[] args) throws IOException {
         InvertedIndex index = new InvertedIndex();
 
-        StorageService storage = new LocalSnapshotStorage(Paths.get("snapshots"));
+        StorageService storage = resolveStorage();
+
         ArchiveManifest archiveManifest = new ArchiveManifest(storage);
+        try {
+            int restored = archiveManifest.loadFromStorage();
+            if (restored > 0) {
+                System.out.println("Loaded " + restored + " archived entries from manifest.");
+            }
+        } catch (IOException e) {
+            System.err.println("Manifest load skipped: " + e.getMessage());
+        }
 
         long cacheBudgetBytes = resolveCacheBudgetBytes();
         TwoQueueCache<Document> docCache = new TwoQueueCache<>(
@@ -68,6 +78,7 @@ public class Main {
             String title = file.getFileName().toString();
             int assignedId = docId++;
             index.addDocument(assignedId, title, file.toString(), content);
+            archiveManifest.removeRestored(assignedId);
             Document stored = index.getDocument(assignedId);
             if (stored != null) {
                 docCache.put(assignedId, stored);
@@ -100,6 +111,7 @@ public class Main {
         for (int id = 1; id < docId + crawledPages; id++) {
             Document doc = index.getDocument(id);
             if (doc != null) {
+                archiveManifest.removeRestored(id);
                 docCache.put(id, doc);
             }
         }
@@ -119,6 +131,20 @@ public class Main {
 
         SearchServer server = new SearchServer(8080, index, queryEngine, archiveManifest);
         server.start();
+    }
+
+    private static StorageService resolveStorage() throws IOException {
+        String backend = System.getenv("STORAGE_BACKEND");
+        if ("r2".equalsIgnoreCase(backend)) {
+            Optional<R2SnapshotStorage> r2 = R2SnapshotStorage.fromEnv();
+            if (r2.isPresent()) {
+                System.out.println("Storage backend: Cloudflare R2 (" + System.getenv("R2_BUCKET") + ")");
+                return r2.get();
+            }
+            System.err.println("STORAGE_BACKEND=r2 set, but R2_* env vars are incomplete; falling back to local.");
+        }
+        System.out.println("Storage backend: local snapshots/");
+        return new LocalSnapshotStorage(Paths.get("snapshots"));
     }
 
     private static long resolveCacheBudgetBytes() {
