@@ -13,23 +13,34 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class SearchServer {
+
+    private static final Path DOCS_ROOT = Paths.get("sample-docs").toAbsolutePath().normalize();
+    private static final Pattern DOC_ID_JSON = Pattern.compile("\"docId\"\\s*:\\s*(\\d+)");
+    private static final Pattern SOURCE_PATH_JSON = Pattern.compile("\"sourcePath\"\\s*:\\s*\"([^\"]+)\"");
 
     private final InvertedIndex index;
     private final QueryEngine queryEngine;
     private final ArchiveManifest archiveManifest;
     private final HttpServer server;
+    private final AtomicInteger fallbackDocIdSeq = new AtomicInteger(10_000);
 
     public SearchServer(int port, InvertedIndex index, QueryEngine queryEngine) throws IOException {
         this(port, index, queryEngine, null);
@@ -47,6 +58,7 @@ public class SearchServer {
         server.createContext("/health", this::handleHealth);
         server.createContext("/search", this::handleSearch);
         server.createContext("/crawl", this::handleCrawl);
+        server.createContext("/reindex", this::handleReindex);
 
         server.setExecutor(Executors.newCachedThreadPool());
     }
@@ -61,6 +73,7 @@ public class SearchServer {
     }
 
     private void handleHealth(HttpExchange exchange) throws IOException {
+        if (handleCorsPreflight(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
             sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
             return;
@@ -71,6 +84,7 @@ public class SearchServer {
     }
 
     private void handleSearch(HttpExchange exchange) throws IOException {
+        if (handleCorsPreflight(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
             sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
             return;
@@ -137,6 +151,7 @@ public class SearchServer {
     }
 
     private void handleCrawl(HttpExchange exchange) throws IOException {
+        if (handleCorsPreflight(exchange)) return;
         String method = exchange.getRequestMethod();
         if (!"GET".equalsIgnoreCase(method) && !"POST".equalsIgnoreCase(method)) {
             sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
@@ -202,6 +217,111 @@ public class SearchServer {
         sendJson(exchange, 200, json);
     }
 
+    private void handleReindex(HttpExchange exchange) throws IOException {
+        if (handleCorsPreflight(exchange)) return;
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, "{\"error\":\"Method not allowed\"}");
+            return;
+        }
+        if (archiveManifest == null) {
+            sendJson(exchange, 503, "{\"error\":\"Archive manifest is not configured\"}");
+            return;
+        }
+
+        Map<String, String> params = parseQuery(exchange.getRequestURI().getRawQuery());
+        String body = readBody(exchange);
+
+        Integer docId = parseDocId(params.get("docId"), body);
+        String requestedPath = params.getOrDefault("sourcePath", "").trim();
+        if (requestedPath.isEmpty()) {
+            Matcher m = SOURCE_PATH_JSON.matcher(body);
+            if (m.find()) {
+                requestedPath = unescapeJson(m.group(1)).trim();
+            }
+        }
+
+        ArchivedEntry entry = null;
+        Map<Integer, ArchivedEntry> snap = archiveManifest.snapshotView();
+        if (docId != null) {
+            entry = snap.get(docId);
+        } else if (!requestedPath.isEmpty()) {
+            for (ArchivedEntry candidate : snap.values()) {
+                if (requestedPath.equals(candidate.sourcePath())) {
+                    entry = candidate;
+                    break;
+                }
+            }
+        }
+
+        String sourcePath = entry != null ? entry.sourcePath() : requestedPath;
+        if (sourcePath == null || sourcePath.isBlank()) {
+            sendJson(exchange, 400, "{\"error\":\"Provide a valid archived 'docId' or 'sourcePath'\"}");
+            return;
+        }
+
+        Path resolved = Paths.get(sourcePath).toAbsolutePath().normalize();
+        if (!resolved.startsWith(DOCS_ROOT) || !Files.isRegularFile(resolved)) {
+            sendJson(exchange, 404, "{\"error\":\"Archived local file not found under sample-docs\"}");
+            return;
+        }
+
+        String content = Files.readString(resolved, StandardCharsets.UTF_8);
+        String title = (entry != null && entry.title() != null && !entry.title().isBlank())
+                ? entry.title()
+                : resolved.getFileName().toString();
+        int targetDocId = entry != null ? entry.docId() : fallbackDocIdSeq.getAndIncrement();
+
+        synchronized (index) {
+            index.addDocument(targetDocId, title, sourcePath, content);
+            archiveManifest.removeRestored(targetDocId);
+            archiveManifest.flushSnapshot();
+        }
+
+        String json = "{"
+                + "\"status\":\"restored\","
+                + "\"docId\":" + targetDocId + ","
+                + "\"title\":\"" + escapeJson(title) + "\","
+                + "\"sourcePath\":\"" + escapeJson(sourcePath) + "\","
+                + "\"totalDocuments\":" + index.getDocumentCount()
+                + "}";
+        sendJson(exchange, 200, json);
+    }
+
+    private Integer parseDocId(String queryDocId, String body) {
+        if (queryDocId != null && !queryDocId.isBlank()) {
+            try {
+                return Integer.parseInt(queryDocId.trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        Matcher m = DOC_ID_JSON.matcher(body);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private String readBody(HttpExchange exchange) throws IOException {
+        try (InputStream is = exchange.getRequestBody()) {
+            return new String(is.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private boolean handleCorsPreflight(HttpExchange exchange) throws IOException {
+        if ("OPTIONS".equalsIgnoreCase(exchange.getRequestMethod())) {
+            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+            return true;
+        }
+        return false;
+    }
+
     private Map<String, String> parseQuery(String rawQuery) {
         Map<String, String> map = new HashMap<>();
         if (rawQuery == null || rawQuery.isEmpty()) return map;
@@ -224,6 +344,28 @@ public class SearchServer {
                 .replace("\n", "\\n")
                 .replace("\r", "\\r")
                 .replace("\t", "\\t");
+    }
+
+    private String unescapeJson(String input) {
+        if (input == null || input.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '\\' && i + 1 < input.length()) {
+                char next = input.charAt(++i);
+                switch (next) {
+                    case '\\' -> out.append('\\');
+                    case '"' -> out.append('"');
+                    case 'n' -> out.append('\n');
+                    case 'r' -> out.append('\r');
+                    case 't' -> out.append('\t');
+                    default -> out.append(next);
+                }
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     private void sendJson(HttpExchange exchange, int statusCode, String json) throws IOException {

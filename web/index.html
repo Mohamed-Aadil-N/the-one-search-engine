@@ -465,7 +465,6 @@
           `;
         }).join("");
       }
-
       const archived = Array.isArray(data.archived) ? data.archived : [];
       if (archived.length > 0) {
         archivedEl.innerHTML = `
@@ -474,16 +473,51 @@
             ${archived.map((a) => `
               <div class="archived-item">
                 <span>${escapeHtml(a.sourcePath)}</span>
-                <button class="restore-btn" data-url="${escapeHtml(a.sourcePath)}">Re-index</button>
+                <button
+                  class="restore-btn"
+                  data-doc-id="${escapeHtml(a.docId ?? "")}"
+                  data-source-path="${escapeHtml(a.sourcePath || "")}"
+                >Re-index</button>
               </div>
             `).join("")}
           </div>
         `;
         archivedEl.querySelectorAll(".restore-btn").forEach((btn) => {
-          btn.addEventListener("click", () => runCrawl(btn.dataset.url));
+          btn.addEventListener("click", () => reindexArchivedEntry({
+            docId: btn.dataset.docId ? Number(btn.dataset.docId) : null,
+            sourcePath: btn.dataset.sourcePath
+          }));
         });
       } else {
         archivedEl.innerHTML = "";
+      }
+    }
+
+    async function reindexArchivedEntry(entry) {
+      const target = (entry.sourcePath || "").trim();
+      if (!target) return;
+
+      if (isHttpUrl(target)) {
+        await runCrawl(target);
+        return;
+      }
+
+      clearBanner();
+      showBanner(`Restoring ${target} from cold archive…`);
+      const res = await fetch(`${API_BASE}/reindex`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ docId: entry.docId, sourcePath: target })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showBanner(data.error || "Re-index failed", true);
+        return;
+      }
+      await refreshHealth();
+      showBanner(`Restored ${data.title} (${data.totalDocuments} total docs).`);
+      if (lastQuery) {
+        await runSearch(lastQuery);
       }
     }
 
@@ -500,7 +534,6 @@
       }
       renderResults(data, elapsed);
     }
-
     async function runCrawl(url) {
       clearBanner();
       showBanner(`Crawling ${url} (maxPages=5)…`);
