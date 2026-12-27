@@ -1,20 +1,60 @@
 package com.searchengine;
 
 import com.searchengine.api.SearchServer;
+import com.searchengine.cache.ArchiveManifest;
+import com.searchengine.cache.TwoQueueCache;
 import com.searchengine.crawler.PageCrawler;
 import com.searchengine.crawler.UrlFrontier;
 import com.searchengine.index.InvertedIndex;
 import com.searchengine.model.Document;
 import com.searchengine.query.QueryEngine;
 import com.searchengine.query.SearchResult;
-
+import com.searchengine.storage.LocalSnapshotStorage;
+import com.searchengine.storage.StorageService;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+
 public class Main {
+    private static final long DEFAULT_CACHE_BYTES = 4L * 1024L * 1024L; // 4 MB
+
     public static void main(String[] args) throws IOException {
         InvertedIndex index = new InvertedIndex();
+
+        StorageService storage = new LocalSnapshotStorage(Paths.get("snapshots"));
+        ArchiveManifest archiveManifest = new ArchiveManifest(storage);
+
+        long cacheBudgetBytes = resolveCacheBudgetBytes();
+        TwoQueueCache<Document> docCache = new TwoQueueCache<>(
+                32,                 // maxProbation (A1in)
+                64,                 // maxProtected (Am)
+                128,                // maxGhost (A1out)
+                cacheBudgetBytes,   // byte budget
+                Main::estimateDocBytes
+        );
+
+        docCache.setEvictionListener(docId -> {
+            Document evicted = index.evictDocument(docId);
+            if (evicted != null) {
+                Set<String> terms = new HashSet<>(index.tokenize(evicted.getContent()));
+                archiveManifest.recordEviction(
+                        evicted.getDocId(),
+                        evicted.getTitle(),
+                        evicted.getSourcePath(),
+                        terms
+                );
+            }
+        });
+
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                archiveManifest.flushSnapshot();
+            } catch (IOException e) {
+                System.err.println("Snapshot flush failed on shutdown: " + e.getMessage());
+            }
+        }, "snapshot-flusher"));
 
         Path docsDir = Paths.get("sample-docs");
         List<Path> files = Files.list(docsDir)
@@ -26,7 +66,12 @@ public class Main {
         for (Path file : files) {
             String content = Files.readString(file);
             String title = file.getFileName().toString();
-            index.addDocument(docId++, title, file.toString(), content);
+            int assignedId = docId++;
+            index.addDocument(assignedId, title, file.toString(), content);
+            Document stored = index.getDocument(assignedId);
+            if (stored != null) {
+                docCache.put(assignedId, stored);
+            }
         }
 
         System.out.println("Indexed " + (docId - 1) + " documents.");
@@ -36,8 +81,11 @@ public class Main {
 
         for (int id : index.searchAnd("index bm25")) {
             Document doc = index.getDocument(id);
-            System.out.println("Matched doc -> " + doc.getTitle() + " (length=" + doc.getLength() + ")");
+            if (doc != null) {
+                System.out.println("Matched doc -> " + doc.getTitle() + " (length=" + doc.getLength() + ")");
+            }
         }
+
         QueryEngine queryEngine = new QueryEngine(index);
         System.out.println("\n--- Ranked OR Search ('index trie') ---");
         List<SearchResult> rankedOr = queryEngine.searchOr("index trie");
@@ -49,13 +97,47 @@ public class Main {
         PageCrawler crawler = new PageCrawler(frontier, index, 5, "https://example.com");
         int crawledPages = crawler.crawl("https://example.com");
 
+        for (int id = 1; id < docId + crawledPages; id++) {
+            Document doc = index.getDocument(id);
+            if (doc != null) {
+                docCache.put(id, doc);
+            }
+        }
+
+        try {
+            archiveManifest.flushSnapshot();
+        } catch (IOException e) {
+            System.err.println("Snapshot flush failed after crawl: " + e.getMessage());
+        }
+
         System.out.println("\nCrawled pages added: " + crawledPages + " (seen URLs: " + frontier.getSeenCount() + ")");
+        System.out.println("Cache bytes: " + docCache.getCurrentBytes() + " / " + cacheBudgetBytes);
         List<SearchResult> webResults = queryEngine.searchOr("example domain");
         for (int i = 0; i < webResults.size(); i++) {
             System.out.println((i + 1) + ". " + webResults.get(i));
         }
-        SearchServer server = new SearchServer(8080, index, queryEngine);
-        server.start();
 
+        SearchServer server = new SearchServer(8080, index, queryEngine, archiveManifest);
+        server.start();
+    }
+
+    private static long resolveCacheBudgetBytes() {
+        String env = System.getenv("THE_ONE_CACHE_BYTES");
+        if (env == null || env.isBlank()) {
+            return DEFAULT_CACHE_BYTES;
+        }
+        try {
+            return Math.max(1024L, Long.parseLong(env.trim()));
+        } catch (NumberFormatException ignored) {
+            return DEFAULT_CACHE_BYTES;
+        }
+    }
+
+    private static long estimateDocBytes(Document doc) {
+        if (doc == null) return 64L;
+        int titleLen = doc.getTitle() != null ? doc.getTitle().getBytes(StandardCharsets.UTF_8).length : 0;
+        int pathLen = doc.getSourcePath() != null ? doc.getSourcePath().getBytes(StandardCharsets.UTF_8).length : 0;
+        int contentLen = doc.getContent() != null ? doc.getContent().getBytes(StandardCharsets.UTF_8).length : 0;
+        return 128L + titleLen + pathLen + contentLen;
     }
 }

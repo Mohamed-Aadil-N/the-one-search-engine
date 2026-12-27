@@ -1,5 +1,6 @@
 package com.searchengine.api;
 
+import com.searchengine.cache.ArchiveManifest;
 import com.searchengine.crawler.PageCrawler;
 import com.searchengine.crawler.UrlFrontier;
 import com.searchengine.crawler.UrlNormalizer;
@@ -7,6 +8,7 @@ import com.searchengine.index.InvertedIndex;
 import com.searchengine.model.Document;
 import com.searchengine.query.QueryEngine;
 import com.searchengine.query.SearchResult;
+import com.searchengine.storage.ArchivedEntry;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
@@ -16,19 +18,30 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 
 public class SearchServer {
 
     private final InvertedIndex index;
     private final QueryEngine queryEngine;
+    private final ArchiveManifest archiveManifest;
     private final HttpServer server;
 
     public SearchServer(int port, InvertedIndex index, QueryEngine queryEngine) throws IOException {
+        this(port, index, queryEngine, null);
+    }
+
+    public SearchServer(int port,
+                        InvertedIndex index,
+                        QueryEngine queryEngine,
+                        ArchiveManifest archiveManifest) throws IOException {
         this.index = index;
         this.queryEngine = queryEngine;
+        this.archiveManifest = archiveManifest;
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
 
         server.createContext("/health", this::handleHealth);
@@ -76,6 +89,17 @@ public class SearchServer {
                 ? queryEngine.searchAnd(q)
                 : queryEngine.searchOr(q);
 
+        List<ArchivedEntry> archived = List.of();
+        if (archiveManifest != null) {
+            List<String> tokens = index.tokenize(q).stream()
+                    .map(String::toLowerCase)
+                    .collect(java.util.stream.Collectors.collectingAndThen(
+                            java.util.stream.Collectors.toCollection(LinkedHashSet::new),
+                            List::copyOf
+                    ));
+            archived = archiveManifest.searchArchived(tokens, mode);
+        }
+
         StringBuilder sb = new StringBuilder();
         sb.append("{\"query\":\"").append(escapeJson(q)).append("\",");
         sb.append("\"mode\":\"").append(escapeJson(mode)).append("\",");
@@ -91,6 +115,20 @@ public class SearchServer {
               .append("\"title\":\"").append(escapeJson(doc.getTitle())).append("\",")
               .append("\"sourcePath\":\"").append(escapeJson(doc.getSourcePath())).append("\",")
               .append("\"score\":").append(r.getScore())
+              .append("}");
+        }
+        sb.append("],");
+        sb.append("\"archivedCount\":").append(archived.size()).append(",");
+        sb.append("\"archived\":[");
+
+        for (int i = 0; i < archived.size(); i++) {
+            ArchivedEntry entry = archived.get(i);
+            if (i > 0) sb.append(",");
+            sb.append("{")
+              .append("\"docId\":").append(entry.docId()).append(",")
+              .append("\"title\":\"").append(escapeJson(entry.title())).append("\",")
+              .append("\"sourcePath\":\"").append(escapeJson(entry.sourcePath())).append("\",")
+              .append("\"snapshotId\":\"").append(escapeJson(entry.snapshotId())).append("\"")
               .append("}");
         }
         sb.append("]}");
@@ -146,6 +184,13 @@ public class SearchServer {
             seenCount = frontier.getSeenCount();
         }
 
+        if (archiveManifest != null) {
+            try {
+                archiveManifest.flushSnapshot();
+            } catch (IOException ignored) {
+            }
+        }
+
         String json = "{"
                 + "\"seedUrl\":\"" + escapeJson(normalizedUrl) + "\","
                 + "\"prefix\":\"" + escapeJson(normalizedPrefix) + "\","
@@ -155,7 +200,6 @@ public class SearchServer {
                 + "\"totalDocuments\":" + index.getDocumentCount()
                 + "}";
         sendJson(exchange, 200, json);
-
     }
 
     private Map<String, String> parseQuery(String rawQuery) {

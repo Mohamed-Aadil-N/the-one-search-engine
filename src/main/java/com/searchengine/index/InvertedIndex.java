@@ -21,8 +21,7 @@ public class InvertedIndex {
     }
 
     public synchronized boolean containsSource(String sourcePath) {
-        String key = UrlNormalizer.normalize(sourcePath);
-        if (key == null) key = sourcePath;
+        String key = canonicalSourceKey(sourcePath);
         return key != null && indexedSources.contains(key);
     }
 
@@ -41,9 +40,9 @@ public class InvertedIndex {
     }
 
     public synchronized void addDocument(int docId, String title, String sourcePath, String content) {
-        addDocumentInternal(docId, title, sourcePath, content);
         String canonical = UrlNormalizer.normalize(sourcePath);
         String key = canonical != null ? canonical : sourcePath;
+        addDocumentInternal(docId, title, key, content);
         if (key != null) {
             indexedSources.add(key);
         }
@@ -63,16 +62,20 @@ public class InvertedIndex {
         }
     }
 
-    public List<Posting> getPostings(String term) {
+    public synchronized List<Posting> getPostings(String term) {
         if (term == null) return List.of();
         return index.getOrDefault(term.toLowerCase(), List.of());
     }
 
-    public Document getDocument(int docId) {
+    public synchronized Document getDocument(int docId) {
         return documents.get(docId);
     }
 
-    public Set<Integer> searchOr(String query) {
+    public List<String> tokenize(String text) {
+        return tokenizer.tokenize(text);
+    }
+
+    public synchronized Set<Integer> searchOr(String query) {
         Set<Integer> results = new LinkedHashSet<>();
         List<String> tokens = tokenizer.tokenize(query);
         for (String token : tokens) {
@@ -83,7 +86,7 @@ public class InvertedIndex {
         return results;
     }
 
-    public Set<Integer> searchAnd(String query) {
+    public synchronized Set<Integer> searchAnd(String query) {
         List<String> tokens = tokenizer.tokenize(query);
         if (tokens.isEmpty()) return new LinkedHashSet<>();
         List<Set<Integer>> docSets = new ArrayList<>();
@@ -101,7 +104,30 @@ public class InvertedIndex {
         return results;
     }
 
-    public int getDocumentCount() {
+    public synchronized int getDocumentCount() {
         return documents.size();
+    }
+
+    public synchronized Document evictDocument(int docId) {
+        Document removed = documents.remove(docId);
+        if (removed != null) {
+            String key = canonicalSourceKey(removed.getSourcePath());
+            if (key != null) {
+                indexedSources.remove(key);
+            }
+        }
+            index.entrySet().removeIf(entry -> {
+            List<Posting> postings = entry.getValue();
+            postings.removeIf(p -> p.getDocId() == docId);
+            return postings.isEmpty();
+        });
+
+        return removed;
+    }
+
+    private static String canonicalSourceKey(String sourcePath) {
+        if (sourcePath == null) return null;
+        String normalized = UrlNormalizer.normalize(sourcePath);
+        return normalized != null ? normalized : sourcePath;
     }
 }
