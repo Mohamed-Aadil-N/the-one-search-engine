@@ -67,21 +67,26 @@ public class Main {
         }, "snapshot-flusher"));
 
         Path docsDir = Paths.get("sample-docs");
-        List<Path> files = Files.list(docsDir)
-                .filter(p -> p.toString().endsWith(".txt"))
-                .sorted()
-                .toList();
-
         int docId = 1;
-        for (Path file : files) {
-            String content = Files.readString(file);
-            String title = file.getFileName().toString();
-            int assignedId = docId++;
-            index.addDocument(assignedId, title, file.toString(), content);
-            archiveManifest.removeRestored(assignedId);
-            Document stored = index.getDocument(assignedId);
-            if (stored != null) {
-                docCache.put(assignedId, stored);
+        if (Files.isDirectory(docsDir)) {
+            List<Path> files = Files.list(docsDir)
+                    .filter(p -> {
+                        String s = p.toString().toLowerCase(Locale.ROOT);
+                        return s.endsWith(".txt") || s.endsWith(".md");
+                    })
+                    .sorted()
+                    .toList();
+
+            for (Path file : files) {
+                String content = Files.readString(file);
+                String title = file.getFileName().toString();
+                int assignedId = docId++;
+                index.addDocument(assignedId, title, file.toString(), content);
+                archiveManifest.removeRestored(assignedId);
+                Document stored = index.getDocument(assignedId);
+                if (stored != null) {
+                    docCache.put(assignedId, stored);
+                }
             }
         }
 
@@ -129,8 +134,19 @@ public class Main {
             System.out.println((i + 1) + ". " + webResults.get(i));
         }
 
-        SearchServer server = new SearchServer(8080, index, queryEngine, archiveManifest);
+        int port = resolvePort();
+        SearchServer server = new SearchServer(port, index, queryEngine, archiveManifest, docCache);
         server.start();
+    }
+
+    private static int resolvePort() {
+        String env = System.getenv("PORT");
+        if (env == null || env.isBlank()) return 8080;
+        try {
+            return Integer.parseInt(env.trim());
+        } catch (NumberFormatException ignored) {
+            return 8080;
+        }
     }
 
     private static StorageService resolveStorage() throws IOException {

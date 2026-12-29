@@ -25,6 +25,17 @@ public class InvertedIndex {
         return key != null && indexedSources.contains(key);
     }
 
+    public synchronized Document getDocumentBySource(String sourcePath) {
+        String key = canonicalSourceKey(sourcePath);
+        if (key == null) return null;
+        for (Document doc : documents.values()) {
+            if (key.equals(canonicalSourceKey(doc.getSourcePath()))) {
+                return doc;
+            }
+        }
+        return null;
+    }
+
     public synchronized boolean addDocumentIfAbsent(String title, String sourcePath, String content) {
         String canonical = UrlNormalizer.normalize(sourcePath);
         String key = canonical != null ? canonical : sourcePath;
@@ -42,6 +53,7 @@ public class InvertedIndex {
     public synchronized void addDocument(int docId, String title, String sourcePath, String content) {
         String canonical = UrlNormalizer.normalize(sourcePath);
         String key = canonical != null ? canonical : sourcePath;
+        removePostingsForDoc(docId);
         addDocumentInternal(docId, title, key, content);
         if (key != null) {
             indexedSources.add(key);
@@ -116,13 +128,16 @@ public class InvertedIndex {
                 indexedSources.remove(key);
             }
         }
-            index.entrySet().removeIf(entry -> {
+        removePostingsForDoc(docId);
+        return removed;
+    }
+
+    private void removePostingsForDoc(int docId) {
+        index.entrySet().removeIf(entry -> {
             List<Posting> postings = entry.getValue();
             postings.removeIf(p -> p.getDocId() == docId);
             return postings.isEmpty();
         });
-
-        return removed;
     }
 
     private static String canonicalSourceKey(String sourcePath) {

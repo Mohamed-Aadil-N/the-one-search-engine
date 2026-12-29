@@ -1,7 +1,6 @@
 out/
-snapshots/
 *.class
+.env
+.env.*
+snapshots/
 .DS_Store
-snapshots/
-snapshots/
-snapshots/
